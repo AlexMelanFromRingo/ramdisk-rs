@@ -172,8 +172,12 @@ impl FileSystemContext for RamFs {
         use FspCleanupFlags::*;
 
         if FspCleanupDelete.is_flagged(flags) {
-            // Возможность удаления уже проверена в set_delete.
-            let _ = self.volume.remove(context);
+            // Возможность удаления уже проверена в set_delete. Это последний
+            // дескриптор, но ядро может ещё долго держать файл в кэше, не
+            // присылая close. Место освобождается, не дожидаясь этого.
+            if self.volume.remove(context).is_ok() && !context.is_dir() {
+                let _ = context.set_size(0);
+            }
             return;
         }
         if FspCleanupSetAllocationSize.is_flagged(flags) {

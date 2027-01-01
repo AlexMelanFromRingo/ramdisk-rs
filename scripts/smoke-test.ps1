@@ -106,7 +106,8 @@ try {
         Remove-Item -Recurse -Force
     Start-Sleep -Seconds 2
     # NTFS не уменьшает свою таблицу файлов, поэтому небольшая разница допустима.
-    Assert ((Get-Free) -ge $free - 4MB) 'space is returned after deletion'
+    $lost = $free - (Get-Free)
+    Assert ($lost -le 4MB) "space is returned after deletion (difference: $lost bytes)"
     Stop-Disk
     Write-Host 'All checks passed'
 }
