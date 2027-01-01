@@ -32,9 +32,9 @@ const FILE_DEVICE_DISK: u32 = 7;
 
 const DISK_ATTEMPTS: u32 = 150;
 const LOGOUT_TIMEOUT: Duration = Duration::from_secs(10);
-/// Запросы к пропавшему диску Windows держит до минуты и всё это время может
-/// не отпускать сеанс.
-const ABANDONED_TIMEOUT: Duration = Duration::from_secs(90);
+/// Запросы к пропавшему диску Windows держит около минуты и всё это время не
+/// отпускает сеанс.
+const ABANDONED_TIMEOUT: Duration = Duration::from_secs(150);
 const PAUSE: Duration = Duration::from_millis(200);
 
 /// Открытый сеанс. При удалении завершается.

@@ -27,7 +27,7 @@ function Start-Disk([string[]]$Extra = @()) {
     # только по выводу программы.
     $output = Join-Path $work 'output.txt'
     $script:disk = Start-Process $Exe -ArgumentList $arguments -PassThru -NoNewWindow -RedirectStandardOutput $output
-    foreach ($attempt in 1..1200) {
+    foreach ($attempt in 1..1800) {
         if ($script:disk.HasExited) { throw 'FAIL: ramdisk exited during startup' }
         if ((Get-Content $output -Raw) -match "unmount $Drive") { return }
         Start-Sleep -Milliseconds 100

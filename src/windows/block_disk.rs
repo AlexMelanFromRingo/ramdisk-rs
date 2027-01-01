@@ -72,7 +72,7 @@ pub fn prepare_initiator() -> io::Result<()> {
     };
     for drive in ('A'..='Z').filter(abandoned) {
         for session in Session::find(&target_name(drive))? {
-            println!("Убираю диск {drive}:, оставшийся после сбоя. Это может занять до минуты.");
+            println!("Убираю диск {drive}:, оставшийся после сбоя. Это занимает около минуты.");
             session.discard()?;
         }
     }
