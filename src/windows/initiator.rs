@@ -5,14 +5,18 @@
 
 use std::{io, mem, ptr, thread, time::Duration};
 
-use windows_sys::Win32::{
-    Foundation::ERROR_INSUFFICIENT_BUFFER,
-    Storage::IscsiDisc::{
-        AddIScsiStaticTargetW, GetDevicesForIScsiSessionW, GetIScsiSessionListW,
-        ISCSI_CHAP_AUTH_TYPE, ISCSI_DEVICE_ON_SESSIONW, ISCSI_LOGIN_OPTIONS, ISCSI_SESSION_INFOW,
-        ISCSI_TARGET_PORTAL_GROUPW, ISCSI_TARGET_PORTALW, ISCSI_UNIQUE_SESSION_ID,
-        LoginIScsiTargetW, LogoutIScsiTarget, RemoveIScsiStaticTargetW,
+use windows_sys::{
+    Win32::{
+        Foundation::ERROR_INSUFFICIENT_BUFFER,
+        Storage::IscsiDisc::{
+            AddIScsiStaticTargetW, GetDevicesForIScsiSessionW, GetIScsiSessionListW,
+            ISCSI_CHAP_AUTH_TYPE, ISCSI_DEVICE_ON_SESSIONW, ISCSI_LOGIN_OPTIONS,
+            ISCSI_SESSION_INFOW, ISCSI_TARGET_PORTAL_GROUPW, ISCSI_TARGET_PORTALW,
+            ISCSI_UNIQUE_SESSION_ID, LoginIScsiTargetW, LogoutIScsiTarget,
+            RemoveIScsiStaticTargetW,
+        },
     },
+    core::PWSTR,
 };
 
 use super::system::{module_message, wide};
@@ -218,17 +222,25 @@ fn sessions(target: &[u16]) -> io::Result<Vec<ISCSI_UNIQUE_SESSION_ID>> {
     };
     Ok(list
         .iter()
+        // Для целей, добавленных вручную, Windows оставляет TargetNodeName пустым.
         .filter(|session| {
-            let name = session.TargetNodeName;
-            !name.is_null()
-                // SAFETY: обе строки завершаются нулём, сравнение идёт до него.
-                && target
-                    .iter()
-                    .enumerate()
-                    .all(|(at, unit)| unsafe { *name.add(at) } == *unit)
+            [session.TargetNodeName, session.TargetName]
+                .into_iter()
+                .any(|name| same_text(name, target))
         })
         .map(|session| session.SessionId)
         .collect())
+}
+
+/// Сравнивает строку Windows со строкой, которая завершается нулём.
+fn same_text(text: PWSTR, expected: &[u16]) -> bool {
+    !text.is_null()
+        && expected
+            .iter()
+            .enumerate()
+            // SAFETY: строка завершается нулём, а на первом отличии, то есть
+            // не дальше её конца, сравнение останавливается.
+            .all(|(at, unit)| unsafe { *text.add(at) } == *unit)
 }
 
 fn check(status: u32) -> io::Result<()> {

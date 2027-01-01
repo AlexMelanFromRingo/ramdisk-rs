@@ -39,6 +39,11 @@ function Stop-Disk {
     Assert (-not (Test-Path "$Drive\")) 'drive disappears'
 }
 
+function Get-Memory {
+    $script:disk.Refresh()
+    $script:disk.PrivateMemorySize64
+}
+
 function Get-Free { [IO.DriveInfo]::new($Drive).AvailableFreeSpace }
 
 New-Item -ItemType Directory $work | Out-Null
@@ -82,12 +87,32 @@ try {
     Remove-Item "$Drive\huge.bin" -ErrorAction SilentlyContinue
     Assert ((Get-FileHash "$Drive\Data.bin").Hash -eq $hash) 'overflow does not damage files'
 
+    Write-Host 'Memory'
+    $before = Get-Memory
+    foreach ($i in 1..5) { Copy-Item $source "$Drive\memory$i.bin" }
+    # Кэш Windows передаёт данные программе с задержкой.
+    foreach ($attempt in 1..150) {
+        if ((Get-Memory) -ge $before + 95MB) { break }
+        Start-Sleep -Milliseconds 200
+    }
+    $peak = Get-Memory
+    Assert ($peak -ge $before + 95MB) "100 MB of files take memory ($([int](($peak - $before) / 1MB)) MB)"
+    Remove-Item "$Drive\memory*.bin"
+    foreach ($attempt in 1..150) {
+        if ((Get-Memory) -le $before + 15MB) { break }
+        Start-Sleep -Milliseconds 200
+    }
+    $left = [int](((Get-Memory) - $before) / 1MB)
+    Assert ($left -le 15) "memory is returned after deletion ($left MB left)"
+
     Write-Host 'Image'
+    Copy-Item $source "$Drive\last.bin"
     Stop-Disk
     & $Exe inspect $image
     Assert ($LASTEXITCODE -eq 0) 'image is valid'
     Start-Disk
     Assert ((Get-FileHash "$Drive\Data.bin").Hash -eq $hash) 'data survives a restart'
+    Assert ((Get-FileHash "$Drive\last.bin").Hash -eq $hash) 'data written just before unmount is saved'
     Assert ((& icacls "$Drive\log.txt" | Out-String) -match 'BUILTIN\\Users') 'permissions survive a restart'
 
     Write-Host 'Crash'
@@ -97,9 +122,14 @@ try {
     Start-Sleep -Seconds 8
     $script:disk.Kill()
     $script:disk.WaitForExit()
+    $clock = [Diagnostics.Stopwatch]::StartNew()
     Start-Disk
+    Write-Host ('  mounted again in {0:N1} s' -f $clock.Elapsed.TotalSeconds)
     Assert ((Get-FileHash "$Drive\autosaved.bin").Hash -eq $hash) 'autosaved file survives a crash'
     Assert ((Get-FileHash "$Drive\Data.bin").Hash -eq $hash) 'older files survive a crash'
+    if ($Backend -eq 'iscsi') {
+        Assert ((Repair-Volume -DriveLetter $Drive[0] -Scan) -eq 'NoErrorsFound') 'NTFS is consistent after a crash'
+    }
 
     Write-Host 'Cleanup'
     Get-ChildItem "$Drive\" -Force | Where-Object Name -ne 'System Volume Information' |

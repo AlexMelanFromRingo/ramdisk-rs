@@ -65,7 +65,12 @@ if ($env:RAMDISK_FORMAT -ne '1' -and $env:RAMDISK_LABEL) {
 /// аварийно. Без этого их буквы оставались бы заняты до перезагрузки.
 pub fn prepare_initiator() -> io::Result<()> {
     powershell("Start-Service MSiSCSI", &[])?;
-    for drive in ('A'..='Z').filter(|&drive| Event::open(&stop_event_name(drive)).is_err()) {
+    // Другие ошибки означают, что процесс жив, но запущен с иными правами.
+    let abandoned = |drive: &char| {
+        Event::open(&stop_event_name(*drive))
+            .is_err_and(|error| error.kind() == io::ErrorKind::NotFound)
+    };
+    for drive in ('A'..='Z').filter(abandoned) {
         for mut session in Session::find(&target_name(drive))? {
             if let Some(number) = session.disk_number() {
                 let _ = set_offline(number, true);
