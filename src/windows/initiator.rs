@@ -3,7 +3,10 @@
 //! Вход выполняется через системный API, а не через консольные команды:
 //! пароль не виден в списке процессов, а цель не остаётся в реестре.
 
-use std::{io, mem, ptr, thread, time::Duration};
+use std::{
+    io, mem, ptr, thread,
+    time::{Duration, Instant},
+};
 
 use windows_sys::{
     Win32::{
@@ -28,7 +31,10 @@ const ANY_INITIATOR_PORT: u32 = u32::MAX;
 const FILE_DEVICE_DISK: u32 = 7;
 
 const DISK_ATTEMPTS: u32 = 150;
-const LOGOUT_ATTEMPTS: u32 = 50;
+const LOGOUT_TIMEOUT: Duration = Duration::from_secs(10);
+/// Запросы к пропавшему диску Windows держит до минуты и всё это время может
+/// не отпускать сеанс.
+const ABANDONED_TIMEOUT: Duration = Duration::from_secs(90);
 const PAUSE: Duration = Duration::from_millis(200);
 
 /// Открытый сеанс. При удалении завершается.
@@ -166,8 +172,15 @@ impl Session {
 
     pub fn logout(&mut self) -> io::Result<()> {
         if self.active && self.is_open()? {
-            logout(self.id)?;
+            logout(self.id, LOGOUT_TIMEOUT)?;
         }
+        self.active = false;
+        Ok(())
+    }
+
+    /// Убирает сеанс, программа которого завершилась аварийно.
+    pub fn discard(mut self) -> io::Result<()> {
+        logout(self.id, ABANDONED_TIMEOUT)?;
         self.active = false;
         Ok(())
     }
@@ -183,12 +196,12 @@ impl Drop for Session {
 
 /// Завершает сеанс. Windows может ненадолго удерживать диск, поэтому
 /// попытка повторяется.
-fn logout(mut id: ISCSI_UNIQUE_SESSION_ID) -> io::Result<()> {
-    let mut attempt = 1;
+fn logout(mut id: ISCSI_UNIQUE_SESSION_ID, timeout: Duration) -> io::Result<()> {
+    let started = Instant::now();
     loop {
         // SAFETY: указатель ведёт на локальную копию номера.
         match check(unsafe { LogoutIScsiTarget(&mut id) }) {
-            Err(_) if attempt < LOGOUT_ATTEMPTS => attempt += 1,
+            Err(_) if started.elapsed() < timeout => {}
             result => return result,
         }
         thread::sleep(PAUSE);

@@ -23,10 +23,13 @@ function Start-Disk([string[]]$Extra = @()) {
     $arguments = @('mount', '--size', '256M', '--drive', $Drive, '--backend', $Backend,
         '--image', ('"{0}"' -f $image)) + $Extra
     if ($NoCache) { $arguments += '--no-cache' }
-    $script:disk = Start-Process $Exe -ArgumentList $arguments -PassThru -NoNewWindow
-    foreach ($attempt in 1..600) {
+    # Буква могла остаться от прежнего процесса, поэтому готовность видна
+    # только по выводу программы.
+    $output = Join-Path $work 'output.txt'
+    $script:disk = Start-Process $Exe -ArgumentList $arguments -PassThru -NoNewWindow -RedirectStandardOutput $output
+    foreach ($attempt in 1..1200) {
         if ($script:disk.HasExited) { throw 'FAIL: ramdisk exited during startup' }
-        if ((Test-Path "$Drive\") -and (Get-Free) -gt 0) { return }
+        if ((Get-Content $output -Raw) -match "unmount $Drive") { return }
         Start-Sleep -Milliseconds 100
     }
     throw 'FAIL: drive did not appear'
@@ -50,6 +53,7 @@ New-Item -ItemType Directory $work | Out-Null
 try {
     Start-Disk
     $free = Get-Free
+    $empty = Get-Memory
 
     Write-Host 'Files'
     $bytes = [byte[]]::new(20MB)
@@ -88,22 +92,22 @@ try {
     Assert ((Get-FileHash "$Drive\Data.bin").Hash -eq $hash) 'overflow does not damage files'
 
     Write-Host 'Memory'
-    $before = Get-Memory
     foreach ($i in 1..5) { Copy-Item $source "$Drive\memory$i.bin" }
-    # Кэш Windows передаёт данные программе с задержкой.
+    # Windows передаёт данные программе с задержкой, поэтому всё считается от
+    # пустого диска: к концу ожидания в памяти лежат и остальные файлы (21 МБ).
     foreach ($attempt in 1..150) {
-        if ((Get-Memory) -ge $before + 95MB) { break }
+        if ((Get-Memory) -ge $empty + 120MB) { break }
         Start-Sleep -Milliseconds 200
     }
-    $peak = Get-Memory
-    Assert ($peak -ge $before + 95MB) "100 MB of files take memory ($([int](($peak - $before) / 1MB)) MB)"
+    $used = [int](((Get-Memory) - $empty) / 1MB)
+    Assert ($used -ge 120) "files take memory ($used MB)"
     Remove-Item "$Drive\memory*.bin"
     foreach ($attempt in 1..150) {
-        if ((Get-Memory) -le $before + 15MB) { break }
+        if ((Get-Memory) -le $empty + 35MB) { break }
         Start-Sleep -Milliseconds 200
     }
-    $left = [int](((Get-Memory) - $before) / 1MB)
-    Assert ($left -le 15) "memory is returned after deletion ($left MB left)"
+    $left = [int](((Get-Memory) - $empty) / 1MB)
+    Assert ($left -le 35) "memory is returned after deletion ($used MB before, $left MB after)"
 
     Write-Host 'Image'
     Copy-Item $source "$Drive\last.bin"

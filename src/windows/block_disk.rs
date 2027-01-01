@@ -71,11 +71,9 @@ pub fn prepare_initiator() -> io::Result<()> {
             .is_err_and(|error| error.kind() == io::ErrorKind::NotFound)
     };
     for drive in ('A'..='Z').filter(abandoned) {
-        for mut session in Session::find(&target_name(drive))? {
-            if let Some(number) = session.disk_number() {
-                let _ = set_offline(number, true);
-            }
-            session.logout()?;
+        for session in Session::find(&target_name(drive))? {
+            println!("Убираю диск {drive}:, оставшийся после сбоя. Это может занять до минуты.");
+            session.discard()?;
         }
     }
     Ok(())
