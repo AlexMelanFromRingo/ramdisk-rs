@@ -46,6 +46,8 @@ impl FileDisk {
             } else {
                 ATTRIBUTES_ONLY
             })
+            // Иначе свободное место кэшировалось бы так же бессрочно.
+            .volume_info_timeout(ATTRIBUTES_ONLY)
             .case_sensitive_search(false)
             .case_preserved_names(true)
             .unicode_on_disk(true)
