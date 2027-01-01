@@ -1,0 +1,105 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  core:
+    name: Core (Linux)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: Rust
+        run: |
+          rustup toolchain install stable --profile minimal --component rustfmt,clippy
+          rustup default stable
+      - run: cargo fmt --all -- --check
+      - run: cargo clippy --all-targets --locked -- -D warnings
+      - run: cargo test --locked
+
+  minimum-rust:
+    name: Rust 1.88
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - run: rustup toolchain install 1.88 --profile minimal
+      - run: cargo +1.88 test --locked
+
+  build:
+    name: Build (Windows)
+    runs-on: windows-latest
+    env:
+      LIBCLANG_PATH: C:\Program Files\LLVM\bin
+    steps:
+      - uses: actions/checkout@v7
+      - name: Rust
+        run: |
+          rustup toolchain install stable --profile minimal --component clippy
+          rustup default stable
+      - uses: actions/cache@v6
+        with:
+          path: |
+            ~/.cargo/registry
+            target
+          key: windows-${{ hashFiles('Cargo.lock') }}
+      - run: cargo build --release --locked
+      - uses: actions/upload-artifact@v7
+        with:
+          name: ramdisk-windows-x64
+          path: target/release/ramdisk.exe
+      - run: cargo clippy --all-targets --locked -- -D warnings
+      - run: cargo test --locked
+
+  disk:
+    name: Real drive (${{ matrix.name }})
+    needs: build
+    runs-on: windows-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: winfsp, backend: winfsp, options: '' }
+          - { name: winfsp without cache, backend: winfsp, options: '--no-cache' }
+          - { name: iscsi, backend: iscsi, options: '' }
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          name: ramdisk-windows-x64
+          path: bin
+      - name: Install WinFsp
+        if: matrix.backend == 'winfsp'
+        shell: pwsh
+        run: |
+          $msi = Join-Path $env:RUNNER_TEMP 'winfsp.msi'
+          Invoke-WebRequest -Uri 'https://github.com/winfsp/winfsp/releases/download/v2.2/winfsp-2.2.26323.msi' -OutFile $msi
+          $signature = Get-AuthenticodeSignature $msi
+          if ($signature.Status -ne 'Valid') { throw "WinFsp signature: $($signature.Status)" }
+          $setup = Start-Process msiexec.exe -ArgumentList '/i', $msi, '/qn', '/norestart' -Wait -PassThru
+          if ($setup.ExitCode -ne 0) { throw "msiexec: $($setup.ExitCode)" }
+      - name: Smoke test
+        shell: pwsh
+        run: |
+          $options = @{ Exe = 'bin/ramdisk.exe'; Backend = '${{ matrix.backend }}' }
+          if ('${{ matrix.options }}') { $options.NoCache = $true }
+          ./scripts/smoke-test.ps1 @options
+      - name: Benchmark
+        if: success() || failure()
+        shell: pwsh
+        run: |
+          $arguments = 'mount --size 2G --drive S: --backend ${{ matrix.backend }} ${{ matrix.options }}'
+          $disk = Start-Process bin/ramdisk.exe -ArgumentList $arguments -PassThru -NoNewWindow
+          foreach ($i in 1..300) { if (Test-Path S:\) { break }; Start-Sleep -Milliseconds 200 }
+          ./scripts/benchmark.ps1 -Path S:\, $env:RUNNER_TEMP
+          ./bin/ramdisk.exe unmount S:
+          $disk.WaitForExit(60000) | Out-Null

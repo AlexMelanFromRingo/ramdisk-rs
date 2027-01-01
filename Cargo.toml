@@ -1,0 +1,43 @@
+[package]
+name = "ramdisk"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.88"
+license = "MIT"
+description = "Открытый RAM-диск для Windows: WinFsp или iSCSI, динамическая память, сохранение в образ"
+readme = "README.md"
+keywords = ["ramdisk", "filesystem", "windows", "winfsp", "iscsi"]
+categories = ["filesystem", "command-line-utilities"]
+
+[dependencies]
+clap = { version = "4.5", features = ["derive"] }
+crc32fast = "1.5"
+getrandom = "0.4"
+# Не ниже 0.11.7: в старых версиях уязвимость RUSTSEC-2026-0041.
+lz4_flex = "0.11.7"
+md-5 = "0.11"
+parking_lot = "0.12"
+
+[target.'cfg(windows)'.dependencies]
+winfsp = "0.13.3"
+winfsp-sys = "0.12.2"
+windows-sys = { version = "0.101", features = [
+    "Win32_Foundation",
+    "Win32_Security_Authorization",
+    "Win32_Storage_FileSystem",
+    "Win32_Storage_IscsiDisc",
+    "Win32_System_Console",
+    "Win32_System_Diagnostics_Debug",
+    "Win32_System_IO",
+    "Win32_System_Ioctl",
+    "Win32_System_LibraryLoader",
+    "Win32_System_Registry",
+    "Win32_System_SystemInformation",
+    "Win32_System_Threading",
+    "Win32_UI_Shell",
+] }
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+strip = "symbols"

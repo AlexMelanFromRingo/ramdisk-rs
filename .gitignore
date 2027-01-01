@@ -1,0 +1,5 @@
+/target
+/.playwright-mcp
+*.img
+*.img.tmp
+/.remember
