@@ -152,7 +152,12 @@ impl Session {
             id.AdapterUnique == self.id.AdapterUnique
                 && id.AdapterSpecific == self.id.AdapterSpecific
         };
-        Ok(self.active && sessions(&self.target)?.iter().any(own))
+        // Ошибка здесь стоила бы данных: диск отключился бы без сброса кэша.
+        // Поэтому видимый диск важнее списка сеансов.
+        Ok(
+            self.active
+                && (self.disk_number().is_some() || sessions(&self.target)?.iter().any(own)),
+        )
     }
 
     pub fn logout(&mut self) -> io::Result<()> {
@@ -188,10 +193,11 @@ fn logout(mut id: ISCSI_UNIQUE_SESSION_ID) -> io::Result<()> {
 
 /// Открытые сеансы с указанной целью.
 fn sessions(target: &[u16]) -> io::Result<Vec<ISCSI_UNIQUE_SESSION_ID>> {
-    let (mut size, mut count) = (0, 0);
     // u64 даёт выравнивание, которое нужно структурам в начале буфера.
-    let mut buffer: Vec<u64> = Vec::new();
+    let mut buffer = vec![0u64; 2048];
+    let mut count = 0;
     loop {
+        let mut size = (buffer.len() * 8) as u32;
         // SAFETY: size содержит размер буфера в байтах.
         let status =
             unsafe { GetIScsiSessionListW(&mut size, &mut count, buffer.as_mut_ptr().cast()) };
@@ -199,11 +205,8 @@ fn sessions(target: &[u16]) -> io::Result<Vec<ISCSI_UNIQUE_SESSION_ID>> {
             check(status)?;
             break;
         }
-        buffer.resize((size as usize).div_ceil(8), 0);
-        size = (buffer.len() * 8) as u32;
-    }
-    if buffer.is_empty() {
-        return Ok(Vec::new());
+        let needed = (size as usize).div_ceil(8);
+        buffer.resize(needed.max(buffer.len() * 2), 0);
     }
     // SAFETY: при успехе в начале буфера лежит count структур, а строки, на
     // которые они ссылаются, находятся в том же буфере и завершаются нулём.
