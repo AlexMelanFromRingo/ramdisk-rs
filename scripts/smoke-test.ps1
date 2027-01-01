@@ -73,6 +73,9 @@ try {
     New-Item -ItemType Directory "$Drive\many\inner" | Out-Null
     foreach ($i in 1..1000) { [IO.File]::WriteAllText("$Drive\many\inner\$i.txt", "$i") }
     Assert (@(Get-ChildItem "$Drive\many\inner").Count -eq 1000) 'lists 1000 files'
+    $found = [IO.Directory]::GetFiles("$Drive\", 'DATA.BIN')
+    Assert ($found.Count -eq 1 -and $found[0] -ceq "$Drive\Data.bin") 'search by name keeps the original case'
+    Assert ([IO.Directory]::GetFiles("$Drive\many\inner", 'missing.txt').Count -eq 0) 'search finds nothing for a missing name'
     Rename-Item "$Drive\many" 'renamed'
     Assert ((Get-Content "$Drive\renamed\inner\777.txt") -eq '777') 'renamed directory keeps files'
 

@@ -557,6 +557,19 @@ impl Volume {
         Ok(true)
     }
 
+    /// Находит в каталоге один файл, не перебирая остальные. Возвращает имя
+    /// с исходным регистром букв.
+    pub fn child(&self, directory: &Node, name: &[u16]) -> Result<(Vec<u16>, NodeInfo)> {
+        if !directory.is_dir {
+            return Err(FsError::NotADirectory);
+        }
+        let namespace = self.namespace.read();
+        let children = &namespace.get(directory.id)?.children;
+        let &id = children.get(&names::fold(name)).ok_or(FsError::NotFound)?;
+        let entry = namespace.get(id)?;
+        Ok((entry.name.clone(), entry.node.info()))
+    }
+
     pub fn parent(&self, node: &Node) -> Result<Arc<Node>> {
         let namespace = self.namespace.read();
         let parent = namespace.get(node.id)?.parent;
@@ -750,6 +763,20 @@ mod tests {
         assert_eq!(names_in(&volume, root, Some("B")), ["c", "D"]);
         // Файл-маркер могли удалить между двумя запросами.
         assert_eq!(names_in(&volume, root, Some("bb")), ["c", "D"]);
+    }
+
+    #[test]
+    fn child_is_found_by_name_in_any_case() {
+        let volume = volume(MIB);
+        let node = file(&volume, r"\Report.txt");
+        let root = volume.root();
+        let (name, info) = volume.child(root, &wide("REPORT.TXT")).unwrap();
+        assert_eq!(name, wide("Report.txt"));
+        assert_eq!(info.id, node.info().id);
+        let missing = volume.child(root, &wide("Report"));
+        assert_eq!(missing.err(), Some(FsError::NotFound));
+        let not_directory = volume.child(&node, &wide("x"));
+        assert_eq!(not_directory.err(), Some(FsError::NotADirectory));
     }
 
     #[test]

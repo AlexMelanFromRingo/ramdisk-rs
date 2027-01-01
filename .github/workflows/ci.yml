@@ -98,29 +98,42 @@ jobs:
       - name: Install WinFsp
         if: matrix.backend == 'winfsp'
         shell: pwsh
-        run: |
-          $msi = Join-Path $env:RUNNER_TEMP 'winfsp.msi'
-          Invoke-WebRequest -Uri 'https://github.com/winfsp/winfsp/releases/download/v2.2/winfsp-2.2.26323.msi' -OutFile $msi
-          $signature = Get-AuthenticodeSignature $msi
-          if ($signature.Status -ne 'Valid') { throw "WinFsp signature: $($signature.Status)" }
-          $setup = Start-Process msiexec.exe -ArgumentList '/i', $msi, '/qn', '/norestart' -Wait -PassThru
-          if ($setup.ExitCode -ne 0) { throw "msiexec: $($setup.ExitCode)" }
+        run: ./scripts/install-winfsp.ps1
       - name: Smoke test
         shell: pwsh
         run: |
           $options = @{ Exe = 'bin/ramdisk.exe'; Backend = '${{ matrix.backend }}' }
           if ('${{ matrix.options }}') { $options.NoCache = $true }
           ./scripts/smoke-test.ps1 @options
-      - name: Benchmark
-        if: success() || failure()
+
+  benchmark:
+    name: Benchmark
+    needs: build
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          name: ramdisk-windows-x64
+          path: bin
+      - name: Install WinFsp
+        shell: pwsh
+        run: ./scripts/install-winfsp.ps1
+      # Все варианты проверяются на одной машине: скорость разных машин
+      # GitHub отличается в разы.
+      - name: Measure
         shell: pwsh
         run: |
-          # Системные диски на машинах GitHub исключены из проверки Defender,
-          # для честного сравнения исключаем и наш.
+          # Системные диски здесь исключены из проверки Defender, исключаем и наш.
           Add-MpPreference -ExclusionPath 'S:\'
-          $arguments = 'mount --size 2G --drive S: --backend ${{ matrix.backend }} ${{ matrix.options }}'
-          $disk = Start-Process bin/ramdisk.exe -ArgumentList $arguments -PassThru -NoNewWindow
-          foreach ($i in 1..300) { if (Test-Path S:\) { break }; Start-Sleep -Milliseconds 200 }
-          ./scripts/benchmark.ps1 -Path S:\, $env:RUNNER_TEMP
-          ./bin/ramdisk.exe unmount S:
-          $disk.WaitForExit(60000) | Out-Null
+          ./scripts/benchmark.ps1 $env:RUNNER_TEMP
+          foreach ($variant in '--backend winfsp', '--backend winfsp --no-cache', '--backend iscsi') {
+            Write-Host "=== $variant"
+            $disk = Start-Process bin/ramdisk.exe -ArgumentList "mount --size 2G --drive S: $variant" -PassThru -NoNewWindow
+            foreach ($i in 1..300) { if (Test-Path S:\) { break }; Start-Sleep -Milliseconds 200 }
+            ./scripts/benchmark.ps1 S:\
+            ./bin/ramdisk.exe unmount S:
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            $disk.WaitForExit(60000) | Out-Null
+          }

@@ -2,7 +2,7 @@
 
 use std::{error::Error, io, sync::Arc};
 
-use winfsp::host::{FileSystemHost, VolumeParams};
+use winfsp::host::{DebugMode, FileSystemHost, FileSystemParams, VolumeParams};
 
 use super::{filesystem::RamFs, system::flush_volume};
 use crate::volume::{Volume, filetime_now};
@@ -53,9 +53,19 @@ impl FileDisk {
             .unicode_on_disk(true)
             .persistent_acls(true)
             .post_cleanup_when_modified_only(true)
+            // Запрет на удаление есть только у каталогов, о них ядро спросит.
+            .post_disposition_only_when_necessary(true)
+            .pass_query_directory_filename(true)
             .filesystem_name(&options.filesystem_name);
 
-        let mut host: FileSystemHost<RamFs> = FileSystemHost::new(params, RamFs::new(volume))?;
+        let mut host: FileSystemHost<RamFs> = FileSystemHost::new_with_options(
+            FileSystemParams {
+                use_dir_info_by_name: true,
+                volume_params: params,
+                debug_mode: DebugMode::none(),
+            },
+            RamFs::new(volume),
+        )?;
         host.mount(format!("{}:", options.drive))?;
         host.start_with_threads(options.threads)?;
         Ok(Self {

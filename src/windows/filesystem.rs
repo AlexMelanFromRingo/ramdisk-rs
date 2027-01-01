@@ -316,6 +316,19 @@ impl FileSystemContext for RamFs {
         Ok(cursor)
     }
 
+    /// Ядро спрашивает об одном имени при каждом создании файла. Без этого
+    /// ответа ему пришлось бы перебирать весь каталог.
+    fn get_dir_info_by_name(
+        &self,
+        context: &Self::FileContext,
+        file_name: &U16CStr,
+        out_dir_info: &mut DirInfo,
+    ) -> Result<()> {
+        let (name, info) = self.volume.child(context, file_name.as_slice())?;
+        fill(out_dir_info.file_info_mut(), &info);
+        out_dir_info.set_name_raw(name.as_slice())
+    }
+
     fn rename(
         &self,
         context: &Self::FileContext,
